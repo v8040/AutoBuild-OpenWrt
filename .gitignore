@@ -1,0 +1,17 @@
+*
+!*/
+
+!/.gitignore
+!/AGENTS.md
+!/README.md
+!/LICENSE
+
+!/.github/actions/*/action.yml
+!/.github/workflows/*.yml
+!/configs/**/*.conf
+!/configs/*.yaml
+!/configs/*-depends
+!/scripts/*.sh
+!/scripts/*.py
+!/images/*.jpg
+!/docs/*.md
