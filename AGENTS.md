@@ -77,9 +77,9 @@ To add a new source branch, declare it in `branches` and `matrix` sections of `c
 1. `scripts/common.sh` — runs for ALL branches (package removal, cloning, theme/menu/IP/VERSION changes)
 2. `scripts/<source_branch>.sh` — branch-specific overrides
 3. `scripts/init-settings.sh` — copied to default-settings files during Custom Config step (sets LuCI language/theme, timezone, NTP, disables tailscale, etc.)
-4. For armv8/mediatek targets, `scripts/preset-smartdns.sh aarch64` also runs
+4. For armv8/mediatek targets, `scripts/preset-smartdns.sh aarch64` and `scripts/preset-oxidns.sh aarch64` also run
 
-All scripts source `scripts/functions.sh` which provides helper utilities and colored logging. Preset scripts (`preset-dnsproxy.sh`, `preset-clash-core.sh`, `preset-smartdns.sh`) follow the same `source` + `success()` pattern for consistent CI output.
+All scripts source `scripts/functions.sh` which provides helper utilities and colored logging. Preset scripts (`preset-dnsproxy.sh`, `preset-clash-core.sh`, `preset-smartdns.sh`, `preset-oxidns.sh`) follow the same `source` + `success()` pattern for consistent CI output.
 
 ## `functions.sh` utilities
 - `info <msg>` / `success <msg>` / `warning <msg>` / `error <msg>` — colored log output with tput/ANSI fallback for consistent CI logging. Adopted by ALL scripts including preset scripts.

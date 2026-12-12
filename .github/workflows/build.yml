@@ -108,7 +108,8 @@ jobs:
           "${DIY_SCRIPT}"
           case "${OPENWRT_TARGET}" in
             'armv8'|'mediatek')
-              "${SCRIPT_PATH}/preset-smartdns.sh" aarch64 ;;
+              "${SCRIPT_PATH}/preset-smartdns.sh" aarch64
+              "${SCRIPT_PATH}/preset-oxidns.sh" aarch64 ;;
           esac
           echo 'status=success' >> "${GITHUB_OUTPUT}"
 

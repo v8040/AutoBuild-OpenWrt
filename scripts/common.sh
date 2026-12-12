@@ -16,6 +16,7 @@ rm_pkg '*mosdns'
 rm_pkg '*nlbwmon*'
 rm_pkg '*onliner'
 rm_pkg '*openclash'
+rm_pkg '*oxidns'
 rm_pkg '*passwall*'
 rm_pkg '*pushbot'
 rm_pkg '*qbittorrent*'
@@ -35,8 +36,7 @@ rm_dep '*attendedsysupgrade*'
 # Add packages
 git clone -q --depth=1 'https://github.com/jerrykuku/luci-app-argon-config.git' 'package/luci-app-argon-config'
 git clone -q --depth=1 'https://github.com/jerrykuku/luci-theme-argon.git' 'package/luci-theme-argon'
-git clone -q --depth=1 'https://github.com/sbwml/luci-app-mosdns.git' 'package/mosdns'
-git clone -q --depth=1 'https://github.com/sbwml/v2ray-geodata.git' 'package/v2ray-geodata'
+git clone -q --depth=1 'https://github.com/svenshi/luci-app-oxidns.git' 'package/luci-app-oxidns'
 git clone -q --depth=1 'https://github.com/Zerogiven-OpenWRT-Packages/luci-app-podman.git' 'package/luci-app-podman'
 git clone -q --depth=1 'https://github.com/zzsj0928/luci-app-pushbot.git' 'package/luci-app-pushbot'
 
@@ -62,7 +62,6 @@ git clone -q --depth=1 'https://github.com/sbwml/packages_lang_golang.git' 'feed
 
 TS_TAGS='ts_include_cli,ts_omit_aws,ts_omit_bird,ts_omit_completion,ts_omit_kube,ts_omit_systray,ts_omit_taildrop,ts_omit_tap,ts_omit_tpm,ts_omit_relayserver,ts_omit_capture,ts_omit_syspolicy,ts_omit_debugeventbus,ts_omit_webclient'
 sed -i "s/^\(GO_PKG_TAGS:=\).*/\1${TS_TAGS}/" package/tailscale/Makefile
-sed -i 's/^\(LUCI_DEPENDS:=+mosdns\)[[:space:]]*.*/\1/' package/mosdns/luci-app-mosdns/Makefile
 sed -i '/^LUCI_DEPENDS[[:space:]]*:=/{/+podman/!s/$/ +podman/}' package/luci-app-podman/Makefile
 
 # Change default theme background
