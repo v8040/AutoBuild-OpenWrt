@@ -46,37 +46,45 @@ success() { _log 'SUCCESS' "$*" 0 0; }
 warning() { _log 'WARNING' "$*" 1 0; }
 error() { _log 'ERROR' "$*" 1 0; }
 sparse_clone() {
-  local BRANCH="$1" REPOURL="$2" REPODIR="${3%/}"
-  [[ -z "${BRANCH}" || -z "${REPOURL}" || -z "${REPODIR}" ]] && return 1
-  local CACHE_DIR
+  local BRANCH="$1" REPOURL="$2"
+  shift 2
+  [[ -z "${BRANCH}" || -z "${REPOURL}" || $# -eq 0 ]] && return 1
+  local -a REPODIRS=()
+  local CACHE_DIR REPODIR TARGET_DIR PKG_NAME
+  for REPODIR in "$@"; do
+    REPODIR="${REPODIR%/}"
+    [[ -n "${REPODIR}" ]] && REPODIRS+=("${REPODIR}")
+  done
+  (( ${#REPODIRS[@]} )) || return 1
   CACHE_DIR="$(mktemp -d)"
   trap 'rm -rf -- "${CACHE_DIR}"' RETURN
   if ! git clone -q --branch="${BRANCH}" --depth=1 --no-tags --filter=blob:none --sparse "${REPOURL}" "${CACHE_DIR}" &>/dev/null; then
     warning "Failed to clone repository ${REPOURL} (branch: ${BRANCH})"
   fi
-  if ! git -C "${CACHE_DIR}" sparse-checkout set "${REPODIR}" &>/dev/null; then
-    warning "Failed to sparse-checkout directory ${REPODIR} from ${REPOURL}"
+  if ! git -C "${CACHE_DIR}" sparse-checkout set "${REPODIRS[@]}" &>/dev/null; then
+    warning "Failed to sparse-checkout directories [${REPODIRS[*]}] from ${REPOURL}"
   fi
   mkdir -p package
-  rsync -a --delete "${CACHE_DIR}/${REPODIR}" package
-  local TARGET_DIR PKG_NAME
-  TARGET_DIR="package/$(basename "${REPODIR}")"
-  PKG_NAME="$(basename "${TARGET_DIR}")"
-  if [[ -d "${TARGET_DIR}" ]]; then
-    find "${TARGET_DIR}" -maxdepth 3 -name Makefile -exec sed -i \
-      -e 's|\.\./\.\./luci\.mk|$(TOPDIR)/feeds/luci/luci.mk|g' \
-      -e 's|\.\./\.\./lang/golang/golang-package\.mk|$(TOPDIR)/feeds/packages/lang/golang/golang-package.mk|g' \
-      -e 's|\.\./\.\./lang/rust/rust-package\.mk|$(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|g' \
-      -e 's|\.\./\.\./lang/rust/rust-values\.mk|$(TOPDIR)/feeds/packages/lang/rust/rust-values.mk|g' \
-      -e 's|\.\./\.\./lang/rust/rust-host-build\.mk|$(TOPDIR)/feeds/packages/lang/rust/rust-host-build.mk|g' \
-      -e 's|\.\./\.\./package\.mk|$(INCLUDE_DIR)/package.mk|g' \
-      -e 's|\.\./\.\./kernel\.mk|$(INCLUDE_DIR)/kernel.mk|g' \
-      -e 's|\.\./\.\./nls\.mk|$(INCLUDE_DIR)/nls.mk|g' \
-      -e 's|PKG_SOURCE_URL:=@GHREPO|PKG_SOURCE_URL:=https://github.com|g' \
-      -e 's|PKG_SOURCE_URL:=@GHCODELOAD|PKG_SOURCE_URL:=https://codeload.github.com|g' \
-      {} +
-    success "Sparse cloned [${PKG_NAME}]"
-  fi
+  for REPODIR in "${REPODIRS[@]}"; do
+    rsync -a --delete "${CACHE_DIR}/${REPODIR}" package
+    TARGET_DIR="package/$(basename "${REPODIR}")"
+    PKG_NAME="$(basename "${TARGET_DIR}")"
+    if [[ -d "${TARGET_DIR}" ]]; then
+      find "${TARGET_DIR}" -maxdepth 3 -name Makefile -exec sed -i \
+        -e 's|\.\./\.\./luci\.mk|$(TOPDIR)/feeds/luci/luci.mk|g' \
+        -e 's|\.\./\.\./lang/golang/golang-package\.mk|$(TOPDIR)/feeds/packages/lang/golang/golang-package.mk|g' \
+        -e 's|\.\./\.\./lang/rust/rust-package\.mk|$(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|g' \
+        -e 's|\.\./\.\./lang/rust/rust-values\.mk|$(TOPDIR)/feeds/packages/lang/rust/rust-values.mk|g' \
+        -e 's|\.\./\.\./lang/rust/rust-host-build\.mk|$(TOPDIR)/feeds/packages/lang/rust/rust-host-build.mk|g' \
+        -e 's|\.\./\.\./package\.mk|$(INCLUDE_DIR)/package.mk|g' \
+        -e 's|\.\./\.\./kernel\.mk|$(INCLUDE_DIR)/kernel.mk|g' \
+        -e 's|\.\./\.\./nls\.mk|$(INCLUDE_DIR)/nls.mk|g' \
+        -e 's|PKG_SOURCE_URL:=@GHREPO|PKG_SOURCE_URL:=https://github.com|g' \
+        -e 's|PKG_SOURCE_URL:=@GHCODELOAD|PKG_SOURCE_URL:=https://codeload.github.com|g' \
+        {} +
+      success "Sparse cloned [${PKG_NAME}]"
+    fi
+  done
 }
 rm_pkg() {
   local TARGET="$1"
@@ -138,4 +146,17 @@ jq_menu() {
   [[ -n "${RES}" ]] || { warning "jq produced empty output for [${FILE}]"; return 1; }
   printf '%s\n' "${RES}" > "${FILE}"
   info "Updated menu [${FILE}]"
+}
+
+set_argon_bg() {
+  local SRC="${GITHUB_WORKSPACE}/images/bg1.jpg"
+  local THEME_DIR='package/luci-theme-argon/htdocs/luci-static/argon'
+  [[ -f "${SRC}" ]] || { warning "Not found [${SRC}]"; return 1; }
+  [[ -d "${THEME_DIR}" ]] || { warning "Not found [${THEME_DIR}]"; return 1; }
+  mkdir -p "${THEME_DIR}/background"
+  cp -f "${SRC}" "${THEME_DIR}/background/bg1.jpg"
+  if [[ -f "${THEME_DIR}/img/bg1.jpg" ]]; then
+    cp -f "${SRC}" "${THEME_DIR}/img/bg1.jpg"
+  fi
+  success "Replaced [Argon background]"
 }

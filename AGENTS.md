@@ -83,7 +83,8 @@ All scripts source `scripts/functions.sh` which provides helper utilities and co
 
 ## `functions.sh` utilities
 - `info <msg>` / `success <msg>` / `warning <msg>` / `error <msg>` — colored log output with tput/ANSI fallback for consistent CI logging. Adopted by ALL scripts including preset scripts.
-- `sparse_clone <branch> <repo-url> <path>` — sparse-clone a single directory from a repo AND fix relative Makefile include paths to absolute `$(TOPDIR)/feeds/...` paths. Uses 10 verified sed rules (7 from the original validated set + 3 rust rules). The `../`-level luci.mk rule was intentionally excluded to avoid partial-match collisions with `../../luci.mk`.
+- `sparse_clone <branch> <repo-url> <path>...` — sparse-clone one or more directories from a repo in one clone AND fix relative Makefile include paths to absolute `$(TOPDIR)/feeds/...` paths. Uses 10 verified sed rules (7 from the original validated set + 3 rust rules). The `../`-level luci.mk rule was intentionally excluded to avoid partial-match collisions with `../../luci.mk`.
+- `set_argon_bg` — copy `images/bg1.jpg` into the Argon theme `background/` directory and overwrite legacy `img/bg1.jpg` when present
 - `rm_pkg <pattern>` — find and remove packages matching pattern
 - `rm_dep <pattern>` — strip matching dependency references from all Makefiles
 - `sub_name <search> <replace>` — replace display text in luci `.htm/.js/.json/.lua/.po` files

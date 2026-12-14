@@ -34,7 +34,6 @@ rm_pkg 'dnsproxy'
 rm_dep '*attendedsysupgrade*'
 
 # Add packages
-git clone -q --depth=1 'https://github.com/jerrykuku/luci-app-argon-config.git' 'package/luci-app-argon-config'
 git clone -q --depth=1 'https://github.com/jerrykuku/luci-theme-argon.git' 'package/luci-theme-argon'
 git clone -q --depth=1 'https://github.com/svenshi/luci-app-oxidns.git' 'package/luci-app-oxidns'
 git clone -q --depth=1 'https://github.com/Zerogiven-OpenWRT-Packages/luci-app-podman.git' 'package/luci-app-podman'
@@ -42,17 +41,18 @@ git clone -q --depth=1 'https://github.com/zzsj0928/luci-app-pushbot.git' 'packa
 
 sparse_clone 'main' 'https://github.com/linkease/nas-packages-luci.git' 'luci/luci-app-ddnsto'
 sparse_clone 'main' 'https://github.com/ophub/luci-app-amlogic.git' 'luci-app-amlogic'
-sparse_clone 'main' 'https://github.com/v8040/openwrt-packages.git' 'luci-app-control-timewol'
-sparse_clone 'main' 'https://github.com/v8040/openwrt-packages.git' 'luci-app-onliner'
-sparse_clone 'master' 'https://github.com/immortalwrt/luci.git' 'applications/luci-app-ddns-go'
-sparse_clone 'master' 'https://github.com/immortalwrt/luci.git' 'applications/luci-app-lxc'
-sparse_clone 'master' 'https://github.com/immortalwrt/luci.git' 'applications/luci-app-smartdns'
-sparse_clone 'master' 'https://github.com/immortalwrt/luci.git' 'applications/luci-app-tailscale-community'
-sparse_clone 'master' 'https://github.com/immortalwrt/packages.git' 'net/ddns-go'
-sparse_clone 'master' 'https://github.com/immortalwrt/packages.git' 'net/smartdns'
-sparse_clone 'master' 'https://github.com/immortalwrt/packages.git' 'net/tailscale'
-sparse_clone 'master' 'https://github.com/immortalwrt/packages.git' 'utils/lxc'
-sparse_clone 'master' 'https://github.com/immortalwrt/packages.git' 'utils/rpcd-mod-lxc'
+sparse_clone 'main' 'https://github.com/kiddin9/op-packages.git' 'luci-app-control-timewol' 'luci-app-onliner'
+sparse_clone 'master' 'https://github.com/immortalwrt/luci.git' \
+  'applications/luci-app-ddns-go' \
+  'applications/luci-app-lxc' \
+  'applications/luci-app-smartdns' \
+  'applications/luci-app-tailscale-community'
+sparse_clone 'master' 'https://github.com/immortalwrt/packages.git' \
+  'net/ddns-go' \
+  'net/smartdns' \
+  'net/tailscale' \
+  'utils/lxc' \
+  'utils/rpcd-mod-lxc'
 sparse_clone 'master' 'https://github.com/linkease/nas-packages.git' 'network/services/ddnsto'
 sparse_clone 'master' 'https://github.com/vernesong/OpenClash.git' 'luci-app-openclash'
 
@@ -63,9 +63,10 @@ git clone -q --depth=1 'https://github.com/sbwml/packages_lang_golang.git' 'feed
 TS_TAGS='ts_include_cli,ts_omit_aws,ts_omit_bird,ts_omit_completion,ts_omit_kube,ts_omit_systray,ts_omit_taildrop,ts_omit_tap,ts_omit_tpm,ts_omit_relayserver,ts_omit_capture,ts_omit_syspolicy,ts_omit_debugeventbus,ts_omit_webclient'
 sed -i "s/^\(GO_PKG_TAGS:=\).*/\1${TS_TAGS}/" package/tailscale/Makefile
 sed -i '/^LUCI_DEPENDS[[:space:]]*:=/{/+podman/!s/$/ +podman/}' package/luci-app-podman/Makefile
+sed -i '/^LUCI_DEPENDS[[:space:]]*:=/{/+luci-compat/!s/$/ +luci-compat/}' package/luci-app-control-timewol/Makefile
 
 # Change default theme background
-[[ -f "${GITHUB_WORKSPACE}/images/bg1.jpg" ]] && cp -f "${GITHUB_WORKSPACE}/images/bg1.jpg" package/luci-theme-argon/htdocs/luci-static/argon/img/bg1.jpg
+set_argon_bg
 
 # Samba root restriction removal & Remove auto-share configuration
 sed -i 's/invalid users = root/#&/g' feeds/packages/net/samba4/files/smb.conf.template

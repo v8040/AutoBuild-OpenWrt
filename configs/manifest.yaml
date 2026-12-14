@@ -91,6 +91,7 @@ devices:
     branch_overrides:
       immortalwrt-mt798x:
         - CONFIG_PACKAGE_autocore-arm=y
+        - CONFIG_PACKAGE_luci-app-argon-config=y
         - CONFIG_PACKAGE_luci-app-sqm=n
         - CONFIG_PACKAGE_luci-app-turboacc=n
 
