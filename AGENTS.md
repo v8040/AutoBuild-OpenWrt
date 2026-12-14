@@ -96,7 +96,9 @@ All scripts source `scripts/functions.sh` which provides helper utilities and co
 
 - `info <msg>` / `success <msg>` / `warning <msg>` / `error <msg>` — colored log output with tput/ANSI fallback for consistent CI logging. Adopted by ALL scripts including preset scripts
 - `optional_step <cmd> [args...]` — run an optional helper with warning-continue semantics when strict shell options are enabled
-- `sparse_clone <branch> <repo-url> <path>` — sparse-clone a single directory from a repo AND fix relative Makefile include paths to absolute `$(TOPDIR)/feeds/...` paths. Uses 10 verified sed rules (7 from the original validated set + 3 rust rules). The `../`-level luci.mk rule was intentionally excluded to avoid partial-match collisions with `../../luci.mk`
+- `sparse_clone <branch> <repo-url> <path>...` — sparse-clone one or more directories from a repo in one clone AND fix relative Makefile include paths against the current build tree. Uses 6 fixed sed rules plus `normalize_lang_mk`, which resolves rust/golang mk includes (`rust-package.mk`/`rust-values.mk`/`rust-host-build.mk`/`golang-package.mk`/`golang-host-build.mk`/`golang-values.mk`) against the current tree (`include/` first, then `feeds/packages/lang/<lang>/`), warning and leaving the line untouched when neither exists. The `../`-level luci.mk rule was intentionally excluded to avoid partial-match collisions with `../../luci.mk`
+- `set_argon_bg` — copy `images/bg1.jpg` into the Argon theme `background/` directory and overwrite legacy `img/bg1.jpg` when present
+- `patch_apk_version` — wrap OpenWrt `scripts/apk-version.sh` with `scripts/apk-version-compat.sh` (backup kept as `scripts/apk-version.upstream`) so legacy suffixes rejected by APK are normalized before upstream conversion
 - `rm_pkg <pattern>` — find and remove packages matching pattern
 - `rm_dep <pattern>` — strip matching dependency references from all Makefiles
 - `sub_name <search> <replace>` — replace display text in luci `.htm/.js/.json/.lua/.po` files
