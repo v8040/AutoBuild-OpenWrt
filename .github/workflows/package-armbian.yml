@@ -29,7 +29,7 @@ on:
 
 jobs:
   Package:
-    name: "Package [armbian]"
+    name: "Package"
     if: github.event.repository.owner.id == github.event.sender.id
     runs-on: ubuntu-24.04
 
@@ -37,49 +37,17 @@ jobs:
       - name: "Checkout"
         uses: actions/checkout@main
 
-      - name: "Init"
-        id: init
+      - name: "Initialize runner"
         uses: ./.github/actions/init-system
         with:
           depends_file: configs/armbian-depends
           min_builder_mb: "102400"
 
-      - name: "Prepare"
+      - name: "Resolve Armbian image"
         id: pre
-        working-directory: /builder
-        run: |
-          ARMBIAN_SITE='https://armbian.tnahosting.net/dl/odroidn2/archive'
-          LISTING=$(curl -sSL "$ARMBIAN_SITE")
-          MINIMAL=$(echo "$LISTING" | grep -oE 'Armbian_[^"]+_minimal\.img\.xz')
-          DESKTOP_PREFIXES=$(echo "$LISTING" |
-            grep -oE 'Armbian_[^"]+_[^_]+_desktop\.img\.xz' |
-            sed -E 's/_[^_]+_desktop\.img\.xz$//' |
-            sort -u)
-          ARMBIAN_FILE=$(echo "$MINIMAL" |
-            while IFS= read -r FILE; do
-              PREFIX="${FILE%_minimal.img.xz}"
-              if ! printf '%s\n' "$DESKTOP_PREFIXES" | grep -qx -- "$PREFIX"; then
-                printf '%s\n' "$FILE"
-              fi
-            done |
-            sort -rV | head -n 1)
-          if [[ -n "$ARMBIAN_FILE" ]]; then
-            ARMBIAN_URL="$ARMBIAN_SITE/$ARMBIAN_FILE"
-            echo "Found the latest Debian Minimal image: $ARMBIAN_FILE"
-          else
-            echo "Error: No valid Armbian Debian Minimal image found at: [ $ARMBIAN_SITE ]"
-            exit 1
-          fi
-          mkdir -p /builder/build
-          ln -sfn /builder/build "$GITHUB_WORKSPACE/build"
-          ACTION_DIR='/home/runner/work/_actions/ophub/amlogic-s9xxx-armbian/main'
-          ln -sfn /builder/build "$ACTION_DIR/build"
-          mv "$ACTION_DIR/build-armbian" /builder/build-armbian
-          ln -sfn /builder/build-armbian "$ACTION_DIR/build-armbian"
-          echo "ARMBIAN_URL=$ARMBIAN_URL" >>"$GITHUB_ENV"
-          echo 'status=success' >>"$GITHUB_OUTPUT"
+        uses: ./.github/actions/prepare-armbian
 
-      - name: "Rebuild"
+      - name: "Build Armbian image"
         uses: ophub/amlogic-s9xxx-armbian@main
         if: env.ARMBIAN_URL != '' && steps.pre.outputs.status == 'success'
         with:
@@ -90,28 +58,16 @@ jobs:
           auto_kernel: ${{ inputs.auto_kernel }}
           builder_name: ${{ github.repository_owner }}
 
-      - name: "Organize Package"
+      - name: "Normalize Armbian output"
         id: orgpkg
         if: env.PACKAGED_OUTPUTPATH != '' && env.PACKAGED_STATUS == 'success'
-        working-directory: ${{ env.PACKAGED_OUTPUTPATH }}
-        run: |
-          find . -maxdepth 1 -mindepth 1 -regextype posix-extended ! -regex '.*\.img\.gz' -exec rm -fv -- {} +
-          for FILE in *.img.gz; do
-            [[ -e "$FILE" ]] || continue
-            KERNEL=''
-            if [[ "$FILE" =~ _([0-9]+)\.([0-9]+)\.[0-9]+_server ]]; then
-              KERNEL="k${BASH_REMATCH[1]}.${BASH_REMATCH[2]}+"
-            fi
-            NEW_NAME="$(echo "$FILE" | sed -E "s/^Armbian_[0-9.]+_([^_]+)_([^_]+)_[^_]+_[0-9]+\.[0-9]+\.[0-9]+_server_.*(\.img\.gz)/Armbian_\1_\2_$KERNEL\3/")"
-            [[ "$FILE" != "$NEW_NAME" ]] && mv -f -- "$FILE" "$NEW_NAME"
-          done
-          echo "OUTPUT_DATE=$PACKAGED_OUTPUTDATE" >>"$GITHUB_ENV"
-          echo "OUTPUT_PATH=$PACKAGED_OUTPUTPATH" >>"$GITHUB_ENV"
-          echo 'status=success' >>"$GITHUB_OUTPUT"
+        uses: ./.github/actions/organize-armbian-output
+        with:
+          output_path: ${{ env.PACKAGED_OUTPUTPATH }}
+          output_date: ${{ env.PACKAGED_OUTPUTDATE }}
 
-      - name: "Upload Release"
+      - name: "Publish release"
         if: steps.orgpkg.outputs.status == 'success'
-        # uses: ncipollo/release-action@main
         uses: ./.github/actions/release
         with:
           name: v${{ env.OUTPUT_DATE }}
@@ -122,13 +78,13 @@ jobs:
           prerelease: true
           artifacts: ${{ env.OUTPUT_PATH }}/*
           body: |
-            ### Armbian Information
+            ### Armbian
             - Default username: `root`
             - Default password: `1234`
             - Install command: `armbian-install`
             - Update command: `armbian-update`
 
-      - name: "Cleanup"
+      - name: "Clean old releases"
         if: always()
         uses: ophub/delete-releases-workflows@main
         with:
@@ -137,3 +93,25 @@ jobs:
           delete_workflows: true
           workflows_keep_day: 2
           gh_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: "Write summary"
+        if: always()
+        shell: bash
+        env:
+          ARMBIAN_BOARD: ${{ inputs.armbian_board }}
+          ARMBIAN_KERNEL: ${{ inputs.armbian_kernel }}
+          AUTO_KERNEL: ${{ inputs.auto_kernel }}
+          ARMBIAN_URL: ${{ env.ARMBIAN_URL }}
+        run: |
+          set -euo pipefail
+          SOURCE="${ARMBIAN_URL##*/}"
+          [[ -n "$SOURCE" ]] || SOURCE='-'
+          KERNEL_KIND='fixed'
+          [[ "${AUTO_KERNEL:-false}" == 'true' ]] && KERNEL_KIND='auto'
+          {
+            echo '### Armbian plan (1)'
+            echo ''
+            echo '| Plan | Board | Kernel | Source |'
+            echo '|---|---|---|---|'
+            echo "| package-armbian | ${ARMBIAN_BOARD:-all} | ${ARMBIAN_KERNEL:-} ($KERNEL_KIND) | $SOURCE |"
+          } >>"$GITHUB_STEP_SUMMARY"

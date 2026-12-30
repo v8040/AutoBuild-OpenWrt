@@ -1,0 +1,600 @@
+name: "Set up toolchain"
+description: "Use external toolchain or self-built cache"
+
+inputs:
+  openwrt_path:
+    required: true
+  mode:
+    required: true
+  base_url:
+    required: false
+    default: ""
+  source_branch:
+    required: true
+  board:
+    required: true
+  subtarget:
+    required: true
+  cache_only:
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: "Validate inputs"
+      id: validate
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ inputs.openwrt_path }}
+        INPUT_MODE: ${{ inputs.mode }}
+        BASE_URL: ${{ inputs.base_url }}
+        SOURCE_BRANCH: ${{ inputs.source_branch }}
+        BOARD: ${{ inputs.board }}
+        SUBTARGET: ${{ inputs.subtarget }}
+        CACHE_ONLY: ${{ inputs.cache_only }}
+      run: |
+        set -euo pipefail
+        if [[ "$INPUT_MODE" != 'cache' && "$INPUT_MODE" != 'external' ]]; then
+          echo "::error::Invalid toolchain mode: $INPUT_MODE"
+          exit 1
+        fi
+        CACHE_ONLY_NORM="$(printf '%s' "$CACHE_ONLY" | tr '[:upper:]' '[:lower:]')"
+        if [[ "$CACHE_ONLY_NORM" != 'true' && "$CACHE_ONLY_NORM" != 'false' ]]; then
+          echo "::error::Invalid cache_only value: $CACHE_ONLY"
+          exit 1
+        fi
+        if [[ -z "$OPENWRT_PATH" || -z "$SOURCE_BRANCH" || -z "$BOARD" || -z "$SUBTARGET" ]]; then
+          echo '::error::openwrt_path, source_branch, board and subtarget are required'
+          exit 1
+        fi
+        MODE="$INPUT_MODE"
+        if [[ "$MODE" == 'external' && -z "$BASE_URL" ]]; then
+          echo 'External toolchain requested without base_url, falling back to self-built cache'
+          MODE='cache'
+        fi
+        {
+          echo "mode=$MODE"
+          echo "cache_only=$CACHE_ONLY_NORM"
+        } >>"$GITHUB_OUTPUT"
+
+    - name: "Download external toolchain"
+      id: ext_dl
+      if: steps.validate.outputs.mode == 'external'
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ inputs.openwrt_path }}
+        BASE_URL: ${{ inputs.base_url }}
+        BOARD: ${{ inputs.board }}
+        SUBTARGET: ${{ inputs.subtarget }}
+      run: |
+        set -euo pipefail
+        cd "$OPENWRT_PATH"
+
+        fail_external() {
+          echo "$1 - falling back to self-built toolchain cache"
+          echo 'fallback=true' >>"$GITHUB_OUTPUT"
+          exit 0
+        }
+
+        DL_DIR='/builder/toolchain-dl'
+        mkdir -p "$DL_DIR"
+        TARGET_URL="$BASE_URL/$BOARD/$SUBTARGET"
+
+        if ! curl --fail -sSL --retry 3 --retry-delay 5 "$TARGET_URL/sha256sums" -o "$DL_DIR/sha256sums"; then
+          fail_external "Unable to download sha256sums from $TARGET_URL"
+        fi
+
+        TOOLCHAIN_LINE="$(grep -E 'toolchain.*\.tar\.(zst|xz)$' "$DL_DIR/sha256sums" | head -n1 || true)"
+        if [[ -z "$TOOLCHAIN_LINE" ]]; then
+          fail_external "No toolchain archive listed in $TARGET_URL/sha256sums"
+        fi
+        TOOLCHAIN_FILE="$(printf '%s' "$TOOLCHAIN_LINE" | awk '{print $2}')"
+        TOOLCHAIN_FILE="${TOOLCHAIN_FILE#\*}"
+
+        if ! curl --fail -sSL --retry 3 --retry-delay 5 "$TARGET_URL/$TOOLCHAIN_FILE" -o "$DL_DIR/$TOOLCHAIN_FILE"; then
+          fail_external "Failed to download $TOOLCHAIN_FILE"
+        fi
+
+        if ! (cd "$DL_DIR" && printf '%s\n' "$TOOLCHAIN_LINE" | sha256sum -c - >/dev/null); then
+          rm -f "$DL_DIR/$TOOLCHAIN_FILE"
+          fail_external "Checksum verification failed for $TOOLCHAIN_FILE"
+        fi
+
+        TC_BASE="/builder/external-toolchain/$BOARD-$SUBTARGET"
+        rm -rf "$TC_BASE"
+        mkdir -p "$TC_BASE"
+        if [[ "$TOOLCHAIN_FILE" == *.zst ]]; then
+          if ! tar --zstd -xf "$DL_DIR/$TOOLCHAIN_FILE" -C "$TC_BASE"; then
+            rm -f "$DL_DIR/$TOOLCHAIN_FILE"
+            fail_external "Failed to extract $TOOLCHAIN_FILE"
+          fi
+        else
+          if ! tar -xf "$DL_DIR/$TOOLCHAIN_FILE" -C "$TC_BASE"; then
+            rm -f "$DL_DIR/$TOOLCHAIN_FILE"
+            fail_external "Failed to extract $TOOLCHAIN_FILE"
+          fi
+        fi
+        rm -f "$DL_DIR/$TOOLCHAIN_FILE"
+
+        INFO_MK="$(find "$TC_BASE" -maxdepth 3 -type f -name info.mk | head -n1 || true)"
+        if [[ -z "$INFO_MK" ]]; then
+          fail_external 'info.mk not found in extracted toolchain archive'
+        fi
+        TC_ROOT="$(dirname "$INFO_MK")"
+
+        INFO_GCC="$(sed -n 's/^GCC_VERSION=//p' "$TC_ROOT/info.mk" | head -n1 || true)"
+        INFO_LIBC="$(sed -n 's/^LIBC_TYPE=//p' "$TC_ROOT/info.mk" | head -n1 || true)"
+        TC_CROSS="$(sed -n 's/^TARGET_CROSS=//p' "$TC_ROOT/info.mk" | head -n1 || true)"
+
+        CFG_GCC_LINE="$(grep -E '^CONFIG_GCC_VERSION=' .config | tail -n1 || true)"
+        if [[ -n "$CFG_GCC_LINE" ]]; then
+          CFG_GCC="$(printf '%s' "${CFG_GCC_LINE#CONFIG_GCC_VERSION=}" | sed -e 's/^"//' -e 's/"$//')"
+        else
+          CFG_GCC="$(sed -n 's/^[[:space:]]*default "\([^"]*\)".*/\1/p' toolchain/gcc/Config.version | tail -n1 || true)"
+        fi
+        CFG_LIBC="$(sed -n 's/^CONFIG_LIBC="\(.*\)"$/\1/p' .config | head -n1 || true)"
+        if [[ -z "$CFG_LIBC" ]]; then
+          if grep -qx 'CONFIG_USE_GLIBC=y' .config; then
+            CFG_LIBC='glibc'
+          else
+            CFG_LIBC='musl'
+          fi
+        fi
+
+        echo "Source expects GCC $CFG_GCC with libc $CFG_LIBC"
+        echo "Toolchain provides GCC $INFO_GCC with libc $INFO_LIBC"
+        if [[ -z "$CFG_GCC" ]]; then
+          fail_external 'Unable to determine source GCC version'
+        fi
+        if [[ "$INFO_GCC" != "$CFG_GCC" ]]; then
+          fail_external "Toolchain GCC $INFO_GCC does not match source GCC $CFG_GCC"
+        fi
+        if [[ "$INFO_LIBC" != "$CFG_LIBC" ]]; then
+          fail_external "Toolchain libc $INFO_LIBC does not match source libc $CFG_LIBC"
+        fi
+
+        TC_CC="$TC_ROOT/bin/${TC_CROSS}gcc"
+        if [[ ! -x "$TC_CC" ]]; then
+          TC_CC="$(find "$TC_ROOT/bin" -maxdepth 1 -name '*-gcc' | head -n1 || true)"
+        fi
+        TC_CXX="$TC_ROOT/bin/${TC_CROSS}g++"
+        if [[ ! -x "$TC_CXX" ]]; then
+          TC_CXX="$(find "$TC_ROOT/bin" -maxdepth 1 -name '*-g++' | head -n1 || true)"
+        fi
+        if [[ -z "$TC_CC" || ! -x "$TC_CC" || -z "$TC_CXX" || ! -x "$TC_CXX" ]]; then
+          fail_external "Toolchain compilers not found in $TC_ROOT/bin"
+        fi
+
+        TEST_DIR="$(mktemp -d)"
+        printf '#include <stdio.h>\nint main(void) { puts("toolchain-ok"); return 0; }\n' >"$TEST_DIR/test.c"
+        printf '#include <iostream>\nint main() { std::cout << "ok" << std::endl; return 0; }\n' >"$TEST_DIR/test.cpp"
+        if ! "$TC_CC" -O2 -o "$TEST_DIR/test-c" "$TEST_DIR/test.c"; then
+          rm -rf "$TEST_DIR"
+          fail_external 'Toolchain C compiler smoke test failed'
+        fi
+        if ! "$TC_CXX" -O2 -o "$TEST_DIR/test-cpp" "$TEST_DIR/test.cpp"; then
+          rm -rf "$TEST_DIR"
+          fail_external 'Toolchain C++ compiler smoke test failed'
+        fi
+        rm -rf "$TEST_DIR"
+
+        echo 'toolchain_ok'
+        {
+          echo "tc_root=$TC_ROOT"
+          echo 'fallback=false'
+        } >>"$GITHUB_OUTPUT"
+
+    - name: "Configure external toolchain"
+      id: ext_cfg
+      if: steps.validate.outputs.mode == 'external' && steps.ext_dl.outputs.fallback != 'true'
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ inputs.openwrt_path }}
+        BOARD: ${{ inputs.board }}
+        SUBTARGET: ${{ inputs.subtarget }}
+        TC_ROOT: ${{ steps.ext_dl.outputs.tc_root }}
+      run: |
+        set -euo pipefail
+        cd "$OPENWRT_PATH"
+
+        fail_external() {
+          echo "$1 - falling back to self-built toolchain cache"
+          if [[ -f .config.pre-ext ]]; then
+            mv -f .config.pre-ext .config
+            make defconfig >/dev/null 2>&1 || printf '%s\n' '::warning::Restore defconfig failed' >&2
+          fi
+          rm -f .config.ext
+          rm -rf staging_dir/toolchain-*
+          echo 'fallback=true' >>"$GITHUB_OUTPUT"
+          exit 0
+        }
+
+        mv -f .config .config.pre-ext
+
+        if ! bash scripts/ext-toolchain.sh --toolchain "$TC_ROOT" --config "$BOARD/$SUBTARGET"; then
+          fail_external "ext-toolchain.sh --config failed for $BOARD/$SUBTARGET"
+        fi
+        if [[ ! -f .config ]]; then
+          fail_external 'ext-toolchain.sh did not generate a .config'
+        fi
+        mv -f .config .config.ext
+
+        TC_CROSS="$(sed -n 's/^TARGET_CROSS=//p' "$TC_ROOT/info.mk" | head -n1 || true)"
+        if [[ -z "$TC_CROSS" || "$TC_CROSS" != *- ]]; then
+          fail_external 'Unable to determine toolchain prefix from info.mk'
+        fi
+        CROSS_NODASH="${TC_CROSS%-}"
+        EXPECTED_TARGET="$(printf '%s' "$CROSS_NODASH" | sed -E 's/-(musl(gnueabi)?|gnueabi|gnu|uclibc)$//')"
+        if [[ -z "$EXPECTED_TARGET" ]]; then
+          fail_external 'Unable to determine target name from toolchain prefix'
+        fi
+
+        python3 - .config.pre-ext .config.ext .config "$EXPECTED_TARGET" <<'PY'
+        import re
+        import sys
+
+        base_path, ext_path, out_path, expected_target = sys.argv[1:5]
+
+        pos_re = re.compile(r"^(CONFIG_[A-Za-z0-9_]+)=")
+        neg_re = re.compile(r"^# (CONFIG_[A-Za-z0-9_]+) is not set$")
+
+
+        def read_lines(path):
+            with open(path, encoding="utf-8") as handle:
+                return handle.read().splitlines()
+
+
+        def key_of(line):
+            match = pos_re.match(line)
+            if match:
+                return match.group(1), True
+            match = neg_re.match(line)
+            if match:
+                return match.group(1), False
+            return None, False
+
+
+        base_lines = read_lines(base_path)
+        ext_pos = {}
+        ext_neg = {}
+        for line in read_lines(ext_path):
+            key, positive = key_of(line)
+            if not key:
+                continue
+            if positive:
+                ext_pos[key] = line
+            else:
+                ext_neg[key] = line
+
+        fixed_keys = {
+            "CONFIG_DEVEL",
+            "CONFIG_EXTERNAL_TOOLCHAIN",
+            "CONFIG_EXTERNAL_TOOLCHAIN_LIBC_USE_MUSL",
+            "CONFIG_EXTERNAL_TOOLCHAIN_LIBC_USE_GLIBC",
+            "CONFIG_EXTERNAL_GCC_VERSION",
+            "CONFIG_TOOLCHAIN_ROOT",
+            "CONFIG_TOOLCHAIN_PREFIX",
+            "CONFIG_TOOLCHAIN_BIN_PATH",
+            "CONFIG_TOOLCHAIN_INC_PATH",
+            "CONFIG_TOOLCHAIN_LIB_PATH",
+        }
+        lib_key_re = re.compile(
+            r"^CONFIG_(LIB[A-Z0-9_]+_(FILE_SPEC|ROOT_DIR)|LDD_(FILE_SPEC|ROOT_DIR)|LDCONFIG_(FILE_SPEC|ROOT_DIR))$"
+        )
+
+
+        def should_carry(key):
+            if key in fixed_keys:
+                return True
+            if key.startswith("CONFIG_PACKAGE_lib"):
+                return True
+            if key in ("CONFIG_PACKAGE_ldd", "CONFIG_PACKAGE_ldconfig"):
+                return True
+            return bool(lib_key_re.match(key))
+
+
+        carry_lines = []
+        for key in sorted(ext_pos):
+            if should_carry(key):
+                carry_lines.append(ext_pos[key])
+
+        carry_lines.append(f'CONFIG_TARGET_NAME="{expected_target}"')
+
+        for key in ("CONFIG_LIBPTHREAD_FILE_SPEC", "CONFIG_LIBRT_FILE_SPEC"):
+            if key not in ext_pos:
+                carry_lines.append(f'{key}=""')
+
+        override_keys = set(fixed_keys)
+        override_keys.add("CONFIG_TARGET_NAME")
+        override_keys.add("CONFIG_LIBPTHREAD_FILE_SPEC")
+        override_keys.add("CONFIG_LIBRT_FILE_SPEC")
+        for line in carry_lines:
+            key, _ = key_of(line)
+            if key:
+                override_keys.add(key)
+
+        merged = []
+        for line in base_lines:
+            key, _ = key_of(line)
+            if key and key in override_keys:
+                continue
+            merged.append(line)
+
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(merged + carry_lines) + "\n")
+
+        print("Merged external toolchain keys: " + ", ".join(sorted(override_keys)))
+        PY
+
+        if ! make defconfig; then
+          fail_external 'make defconfig failed after merging external toolchain config'
+        fi
+
+        if ! grep -qx 'CONFIG_EXTERNAL_TOOLCHAIN=y' .config; then
+          fail_external 'CONFIG_EXTERNAL_TOOLCHAIN=y missing after defconfig'
+        fi
+        if ! grep -Fqx "CONFIG_TOOLCHAIN_ROOT=\"$TC_ROOT\"" .config; then
+          fail_external 'CONFIG_TOOLCHAIN_ROOT mismatch after defconfig'
+        fi
+        if ! grep -Eq '^CONFIG_TOOLCHAIN_PREFIX=".*-"$' .config; then
+          fail_external 'CONFIG_TOOLCHAIN_PREFIX invalid after defconfig'
+        fi
+        if ! grep -Fqx "CONFIG_TARGET_NAME=\"$EXPECTED_TARGET\"" .config; then
+          fail_external 'CONFIG_TARGET_NAME mismatch after defconfig'
+        fi
+
+        if ! make -j"$(($(nproc) + 1))" toolchain/compile; then
+          fail_external 'External toolchain wrapper build failed'
+        fi
+
+        WRAPPER_GCC="$(find staging_dir -maxdepth 4 -type f -path '*/toolchain-*/bin/*-gcc' | head -n1 || true)"
+        if [[ -z "$WRAPPER_GCC" || ! -x "$WRAPPER_GCC" ]]; then
+          fail_external 'Wrapper compiler not found after toolchain/compile'
+        fi
+
+        TEST_DIR="$(mktemp -d)"
+        printf '#include <stdio.h>\nint main(void) { puts("wrapper-ok"); return 0; }\n' >"$TEST_DIR/test.c"
+        if ! "$WRAPPER_GCC" -O2 -o "$TEST_DIR/test" "$TEST_DIR/test.c"; then
+          rm -rf "$TEST_DIR"
+          fail_external 'Wrapper compiler smoke test failed'
+        fi
+        rm -rf "$TEST_DIR"
+
+        rm -f .config.pre-ext .config.ext
+        echo "External toolchain activated: $TC_ROOT"
+        echo 'fallback=false' >>"$GITHUB_OUTPUT"
+
+    - name: "Resolve mode"
+      id: eff_mode
+      shell: bash
+      env:
+        INITIAL_MODE: ${{ steps.validate.outputs.mode }}
+        DL_FALLBACK: ${{ steps.ext_dl.outputs.fallback }}
+        CFG_FALLBACK: ${{ steps.ext_cfg.outputs.fallback }}
+      run: |
+        set -euo pipefail
+        MODE="$INITIAL_MODE"
+        if [[ "$MODE" == 'external' ]]; then
+          if [[ "$DL_FALLBACK" == 'true' || "$CFG_FALLBACK" == 'true' ]]; then
+            MODE='cache'
+          fi
+        fi
+        echo "Effective toolchain mode: $MODE"
+        echo "mode=$MODE" >>"$GITHUB_OUTPUT"
+
+    - name: "Compute cache key"
+      id: cache_key
+      if: steps.eff_mode.outputs.mode == 'cache'
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ inputs.openwrt_path }}
+        SOURCE_BRANCH: ${{ inputs.source_branch }}
+        BOARD: ${{ inputs.board }}
+        SUBTARGET: ${{ inputs.subtarget }}
+      run: |
+        set -euo pipefail
+        python3 - <<'PY'
+        import hashlib
+        import os
+        import stat
+
+        root = os.path.realpath(os.environ["OPENWRT_PATH"])
+        branch = os.environ["SOURCE_BRANCH"]
+        board = os.environ["BOARD"]
+        subtarget = os.environ["SUBTARGET"]
+
+        digest = hashlib.sha256()
+        file_count = 0
+
+        def feed(data):
+            digest.update(data)
+
+        def add_path(path, rel):
+            global file_count
+            st = os.lstat(path)
+            mode = st.st_mode
+            if stat.S_ISLNK(mode):
+                feed(b"L\0" + rel.encode() + b"\0" + os.readlink(path).encode() + b"\0")
+            elif stat.S_ISDIR(mode):
+                feed(b"D\0" + rel.encode() + b"\0")
+                for name in sorted(os.listdir(path)):
+                    add_path(os.path.join(path, name), f"{rel}/{name}")
+            elif stat.S_ISREG(mode):
+                feed(b"F\0" + rel.encode() + b"\0")
+                feed(f"{stat.S_IMODE(mode):o}".encode() + b"\0")
+                with open(path, "rb") as handle:
+                    while True:
+                        chunk = handle.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        feed(chunk)
+                feed(b"\0")
+                file_count += 1
+            else:
+                feed(b"O\0" + rel.encode() + b"\0" + f"{stat.S_IFMT(mode):o}".encode() + b"\0")
+
+        for rel in ("Config.in", "Makefile", "include", "rules.mk", "scripts/timestamp.pl", "toolchain", "tools"):
+            full = os.path.join(root, rel)
+            if os.path.lexists(full):
+                add_path(full, rel)
+            else:
+                feed(b"M\0" + rel.encode() + b"\0")
+
+        config_prefixes = (
+            "CONFIG_GCC", "CONFIG_BINUTILS", "CONFIG_GDB", "CONFIG_LIBC",
+            "CONFIG_USE_MUSL", "CONFIG_USE_GLIBC", "CONFIG_MUSL", "CONFIG_GLIBC",
+            "CONFIG_TOOLCHAIN", "CONFIG_TARGET_OPTIONS", "CONFIG_TARGET_OPTIMIZATION",
+            "CONFIG_SOFT_FLOAT", "CONFIG_USE_MIPS16", "CONFIG_MIPS64_ABI",
+            "CONFIG_USE_LLVM", "CONFIG_BPF_TOOLCHAIN", "CONFIG_RUST", "CONFIG_USE_RUST",
+            "CONFIG_USE_MOLD", "CONFIG_MOLD", "CONFIG_DWARVES", "CONFIG_NASM",
+            "CONFIG_SSP_SUPPORT", "CONFIG_CPU_TYPE", "CONFIG_CPU_SUBTYPE",
+        )
+        config_lines = []
+        config_path = os.path.join(root, ".config")
+        if os.path.isfile(config_path):
+            with open(config_path, encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    line = line.rstrip("\n")
+                    if line.startswith(config_prefixes):
+                        config_lines.append(line)
+        config_lines.sort()
+        feed(b"CONFIG\0" + "\n".join(config_lines).encode() + b"\0")
+
+        summary = digest.hexdigest()[:32]
+        cache_key = f"toolchain-self-{branch}-{board}-{subtarget}-{summary}"
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            output.write(f"digest={summary}\n")
+            output.write(f"cache_key={cache_key}\n")
+        print(f"Toolchain cache key: {cache_key}")
+        print(f"Toolchain digest inputs: {file_count} files, {len(config_lines)} config lines")
+        PY
+
+    - name: "Restore cache"
+      id: tc_restore
+      if: steps.eff_mode.outputs.mode == 'cache'
+      continue-on-error: true
+      uses: actions/cache/restore@main
+      with:
+        path: |
+          ${{ inputs.openwrt_path }}/staging_dir/host*
+          ${{ inputs.openwrt_path }}/staging_dir/toolchain-*
+        key: ${{ steps.cache_key.outputs.cache_key }}
+
+    - name: "Check hit"
+      id: tc_hit
+      if: steps.eff_mode.outputs.mode == 'cache'
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ inputs.openwrt_path }}
+        RESTORE_HIT: ${{ steps.tc_restore.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        cd "$OPENWRT_PATH"
+        shopt -s nullglob
+        CACHE_HIT='false'
+        NEED_BUILD='true'
+        if [[ "$RESTORE_HIT" == 'true' ]]; then
+          TC_STAMPS=(staging_dir/toolchain-*/stamp/.toolchain_compile*)
+          TOOLS_STAMPS=(staging_dir/host/stamp/.tools_compile*)
+          GCC_BINS=()
+          for BIN in staging_dir/toolchain-*/bin/*-gcc; do
+            if [[ -x "$BIN" ]]; then
+              GCC_BINS+=("$BIN")
+            fi
+          done
+          if ((${#TC_STAMPS[@]} > 0 && ${#TOOLS_STAMPS[@]} > 0 && ${#GCC_BINS[@]} > 0)); then
+            touch "${TC_STAMPS[@]}" "${TOOLS_STAMPS[@]}"
+            CACHE_HIT='true'
+            NEED_BUILD='false'
+          else
+            echo "Toolchain cache restored but content is incomplete: toolchain_stamps=${#TC_STAMPS[@]} tools_stamps=${#TOOLS_STAMPS[@]} gcc=${#GCC_BINS[@]}"
+          fi
+        fi
+        echo "cache_hit=$CACHE_HIT"
+        echo "need_build=$NEED_BUILD"
+        {
+          echo "cache_hit=$CACHE_HIT"
+          echo "need_build=$NEED_BUILD"
+        } >>"$GITHUB_OUTPUT"
+
+    - name: "Handle cache miss"
+      if: steps.eff_mode.outputs.mode == 'cache' && steps.tc_hit.outputs.need_build == 'true'
+      shell: bash
+      env:
+        CACHE_ONLY: ${{ steps.validate.outputs.cache_only }}
+        CACHE_KEY: ${{ steps.cache_key.outputs.cache_key }}
+        BOARD: ${{ inputs.board }}
+        SUBTARGET: ${{ inputs.subtarget }}
+      run: |
+        set -euo pipefail
+        if [[ "$CACHE_ONLY" == 'true' ]]; then
+          echo "::error::Toolchain cache miss for $CACHE_KEY ($BOARD/$SUBTARGET); run Prewarm toolchains workflow first"
+          exit 1
+        fi
+        echo "Toolchain cache miss for $CACHE_KEY; cache_only=false, compiling toolchain in this job"
+
+    - name: "Build toolchain"
+      if: steps.eff_mode.outputs.mode == 'cache' && steps.tc_hit.outputs.need_build == 'true' && steps.validate.outputs.cache_only == 'false'
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ inputs.openwrt_path }}
+      run: |
+        set -euo pipefail
+        cd "$OPENWRT_PATH"
+        make -j"$(($(nproc) + 1))" tools/compile
+        make -j"$(($(nproc) + 1))" toolchain/compile
+        shopt -s nullglob
+        mkdir -p staging_dir/host/stamp
+        TOOLS_STAMPS=(staging_dir/host/stamp/.tools_compile*)
+        if ((${#TOOLS_STAMPS[@]} == 0)); then
+          touch staging_dir/host/stamp/.tools_compile
+          TOOLS_STAMPS=(staging_dir/host/stamp/.tools_compile)
+        else
+          touch "${TOOLS_STAMPS[@]}"
+        fi
+        TOOLCHAIN_STAMPS=()
+        for TC_DIR in staging_dir/toolchain-*; do
+          if [[ ! -d "$TC_DIR" ]]; then
+            continue
+          fi
+          TC_STAMP_DIR="$TC_DIR/stamp"
+          mkdir -p "$TC_STAMP_DIR"
+          TC_STAMPS_IN_DIR=("$TC_STAMP_DIR"/.toolchain_compile*)
+          if ((${#TC_STAMPS_IN_DIR[@]} == 0)); then
+            touch "$TC_STAMP_DIR/.toolchain_compile"
+            TC_STAMPS_IN_DIR=("$TC_STAMP_DIR/.toolchain_compile")
+          else
+            touch "${TC_STAMPS_IN_DIR[@]}"
+          fi
+          TOOLCHAIN_STAMPS+=("${TC_STAMPS_IN_DIR[@]}")
+        done
+        GCC_BINS=()
+        for BIN in staging_dir/toolchain-*/bin/*-gcc; do
+          if [[ -x "$BIN" ]]; then
+            GCC_BINS+=("$BIN")
+          fi
+        done
+        if ((${#TOOLS_STAMPS[@]} == 0)); then
+          echo '::error::No tools stamp file found in staging_dir/host/stamp'
+          exit 1
+        fi
+        if ((${#TOOLCHAIN_STAMPS[@]} == 0)); then
+          echo '::error::No toolchain stamp file found in staging_dir/toolchain-*/stamp'
+          exit 1
+        fi
+        if ((${#GCC_BINS[@]} == 0)); then
+          echo '::error::No executable gcc found in staging_dir/toolchain-*/bin'
+          exit 1
+        fi
+        echo "Cache contents validated: tools=${#TOOLS_STAMPS[@]} toolchain=${#TOOLCHAIN_STAMPS[@]} gcc=${#GCC_BINS[@]}"
+
+    - name: "Save cache"
+      if: steps.eff_mode.outputs.mode == 'cache' && steps.tc_hit.outputs.need_build == 'true' && steps.validate.outputs.cache_only == 'false'
+      continue-on-error: true
+      uses: actions/cache/save@main
+      with:
+        path: |
+          ${{ inputs.openwrt_path }}/staging_dir/host*
+          ${{ inputs.openwrt_path }}/staging_dir/toolchain-*
+        key: ${{ steps.cache_key.outputs.cache_key }}

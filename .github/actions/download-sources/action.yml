@@ -1,0 +1,57 @@
+name: "Download sources"
+description: "Download sources with retry and partial cleanup"
+
+inputs:
+  openwrt_path:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: "Download with retry"
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ inputs.openwrt_path }}
+      run: |
+        set -euo pipefail
+        cd "$OPENWRT_PATH"
+        PARALLEL_ATTEMPTS=2
+        PARALLEL_TIMEOUT='5m'
+        SERIAL_TIMEOUT='10m'
+        WAIT_SEC=30
+        ATTEMPT_NUM=1
+        SUCCESS=false
+        clean_partial() {
+          [[ -d dl ]] || return 0
+          find dl -maxdepth 1 -size -1024c -type f \
+            \( -name '*.tar.*' -o -name '*.zip' -o -name '*.tgz' -o -name '*.patch' -o -name '*.diff' \) \
+            -exec rm -fv -- {} +
+        }
+        while [[ "$ATTEMPT_NUM" -le "$PARALLEL_ATTEMPTS" ]]; do
+          echo "::group::Download sources (attempt $ATTEMPT_NUM/$PARALLEL_ATTEMPTS)"
+          if timeout "$PARALLEL_TIMEOUT" make download -j8; then
+            SUCCESS=true
+            echo '::endgroup::'
+            break
+          fi
+          echo '::endgroup::'
+          clean_partial
+          if [[ "$ATTEMPT_NUM" -lt "$PARALLEL_ATTEMPTS" ]]; then
+            sleep "$WAIT_SEC"
+          fi
+          ATTEMPT_NUM=$((ATTEMPT_NUM + 1))
+        done
+        if [[ "$SUCCESS" != 'true' ]]; then
+          echo '::group::Download sources (final attempt)'
+          if timeout "$SERIAL_TIMEOUT" make download -j1; then
+            SUCCESS=true
+            echo '::endgroup::'
+          else
+            echo '::endgroup::'
+            clean_partial
+          fi
+        fi
+        if [[ "$SUCCESS" != 'true' ]]; then
+          echo '::error::Download failed after all attempts'
+          exit 1
+        fi

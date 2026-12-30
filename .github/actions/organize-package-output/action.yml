@@ -1,0 +1,36 @@
+name: "Normalize package output"
+description: "Clean output and normalize firmware names"
+
+inputs:
+  output_path:
+    required: true
+  source_branch:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: "Clean and rename"
+      shell: bash
+      working-directory: ${{ inputs.output_path }}
+      env:
+        PACKAGED_OUTPUTPATH: ${{ inputs.output_path }}
+        SOURCE_BRANCH: ${{ inputs.source_branch }}
+      run: |
+        find . -maxdepth 1 -mindepth 1 -regextype posix-extended ! -regex '.*\.(gz|xz|qcow2)' -exec rm -f -- {} +
+        for FILE in *rootfs.tar.gz *squashfs-sysupgrade.{bin,img.gz}; do
+          [[ -e "$FILE" ]] || continue
+          # shellcheck disable=SC2001
+          NEW_NAME="$(echo "$FILE" | sed "s/\(immortalwrt\|openwrt\)/$SOURCE_BRANCH/g")"
+          [[ "$FILE" != "$NEW_NAME" ]] && mv -f -- "$FILE" "$NEW_NAME"
+        done
+        for FILE in *.{gz,xz,qcow2}; do
+          [[ -e "$FILE" ]] || continue
+          KERNEL=''
+          if [[ "$FILE" =~ _k([0-9]+)\.([0-9]+)\. ]]; then
+            KERNEL="k${BASH_REMATCH[1]}.${BASH_REMATCH[2]}+"
+          fi
+          NEW_NAME="$(echo "$FILE" | sed -E "s/R[0-9]+\.[0-9]+\.[0-9]+//g; s/__/_/g; s/openwrt/$SOURCE_BRANCH/g; s/_k[0-9].*(\.img\.gz|\.qcow2|\.img\.xz|\.xz)/_$KERNEL\1/")"
+          [[ "$FILE" != "$NEW_NAME" ]] && mv -f -- "$FILE" "$NEW_NAME"
+        done
+        echo "OUTPUT_PATH=$PACKAGED_OUTPUTPATH" >>"$GITHUB_ENV"

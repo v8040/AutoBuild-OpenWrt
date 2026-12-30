@@ -1,0 +1,45 @@
+name: "Resolve Armbian image"
+description: "Find latest Debian minimal image and prepare staging directories"
+
+outputs:
+  status:
+    value: ${{ steps.pre.outputs.status }}
+
+runs:
+  using: composite
+  steps:
+    - name: "Resolve image"
+      id: pre
+      shell: bash
+      working-directory: /builder
+      run: |
+        ARMBIAN_SITE='https://armbian.tnahosting.net/dl/odroidn2/archive'
+        LISTING=$(curl -sSL "$ARMBIAN_SITE")
+        MINIMAL=$(echo "$LISTING" | grep -oE 'Armbian_[^"]+_minimal\.img\.xz')
+        DESKTOP_PREFIXES=$(echo "$LISTING" |
+          grep -oE 'Armbian_[^"]+_[^_]+_desktop\.img\.xz' |
+          sed -E 's/_[^_]+_desktop\.img\.xz$//' |
+          sort -u)
+        ARMBIAN_FILE=$(echo "$MINIMAL" |
+          while IFS= read -r FILE; do
+            PREFIX="${FILE%_minimal.img.xz}"
+            if ! printf '%s\n' "$DESKTOP_PREFIXES" | grep -qx -- "$PREFIX"; then
+              printf '%s\n' "$FILE"
+            fi
+          done |
+          sort -rV | head -n 1)
+        if [[ -n "$ARMBIAN_FILE" ]]; then
+          ARMBIAN_URL="$ARMBIAN_SITE/$ARMBIAN_FILE"
+          echo "Found the latest Debian minimal image: $ARMBIAN_FILE"
+        else
+          echo "::error::No valid Armbian Debian minimal image found at: [ $ARMBIAN_SITE ]"
+          exit 1
+        fi
+        mkdir -p /builder/build
+        ln -sfn /builder/build "$GITHUB_WORKSPACE/build"
+        ACTION_DIR='/home/runner/work/_actions/ophub/amlogic-s9xxx-armbian/main'
+        ln -sfn /builder/build "$ACTION_DIR/build"
+        mv "$ACTION_DIR/build-armbian" /builder/build-armbian
+        ln -sfn /builder/build-armbian "$ACTION_DIR/build-armbian"
+        echo "ARMBIAN_URL=$ARMBIAN_URL" >>"$GITHUB_ENV"
+        echo 'status=success' >>"$GITHUB_OUTPUT"

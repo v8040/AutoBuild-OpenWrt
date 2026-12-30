@@ -1,0 +1,28 @@
+name: "Prewarm toolchains"
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_branch:
+        description: "Select the source branch"
+        required: false
+        type: choice
+        options:
+          - all
+          - immortalwrt
+          - lede
+          - immortalwrt-mt798x
+        default: all
+
+concurrency:
+  group: toolchain-prewarm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  Dispatch:
+    if: github.event.repository.owner.id == github.event.sender.id
+    uses: ./.github/workflows/build-dispatch.yml
+    with:
+      mode: prewarm
+      branch_filter: ${{ inputs.source_branch }}
+      cache_only: false

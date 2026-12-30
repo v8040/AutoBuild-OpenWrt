@@ -1,0 +1,90 @@
+name: "Build dispatch"
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        required: false
+        type: string
+        default: build
+      branch_filter:
+        required: false
+        type: string
+        default: all
+      board_filter:
+        required: false
+        type: string
+        default: ""
+      target_filter:
+        required: false
+        type: string
+        default: ""
+      diy_config:
+        required: false
+        type: boolean
+        default: true
+      package_mode:
+        required: false
+        type: boolean
+        default: false
+      package_method:
+        required: false
+        type: string
+        default: ""
+      package_board:
+        required: false
+        type: string
+        default: ""
+      package_kernel:
+        required: false
+        type: string
+        default: ""
+      package_auto_kernel:
+        required: false
+        type: boolean
+        default: false
+      cache_only:
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  Discover:
+    name: "Plan"
+    runs-on: ubuntu-24.04
+    if: github.event.repository.owner.id == github.event.sender.id
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@main
+
+      - name: "Build plan"
+        id: plan
+        uses: ./.github/actions/build-plan
+        with:
+          mode: ${{ inputs.mode }}
+          manifest_path: configs/manifest.yaml
+          branch_filter: ${{ inputs.branch_filter }}
+          board_filter: ${{ inputs.board_filter }}
+          target_filter: ${{ inputs.target_filter }}
+          diy_config: ${{ inputs.diy_config }}
+          package_mode: ${{ inputs.package_mode }}
+          package_method: ${{ inputs.package_method }}
+          package_board: ${{ inputs.package_board }}
+          package_kernel: ${{ inputs.package_kernel }}
+          package_auto_kernel: ${{ inputs.package_auto_kernel }}
+          cache_only: ${{ inputs.cache_only }}
+
+  Caller:
+    name: "${{ matrix.label }}"
+    needs: Discover
+    if: github.event.repository.owner.id == github.event.sender.id
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.Discover.outputs.matrix) }}
+
+    uses: ./.github/workflows/build.yml
+    with:
+      plan: ${{ matrix.plan }}
+      mode: ${{ inputs.mode }}

@@ -1,0 +1,37 @@
+name: "Download rootfs"
+description: "Download a built rootfs archive from a release"
+
+inputs:
+  openwrt_path:
+    required: true
+  openwrt_target:
+    required: true
+  download_pattern:
+    required: true
+  token:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: "Download archive"
+      shell: bash
+      working-directory: /builder
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        OPENWRT_PATH: ${{ inputs.openwrt_path }}
+        OPENWRT_TARGET: ${{ inputs.openwrt_target }}
+        DOWNLOAD_PATTERN: ${{ inputs.download_pattern }}
+      run: |
+        OUTPUT_PATH="$OPENWRT_PATH/output"
+        mkdir -p "$OUTPUT_PATH"
+        ln -sfn "$OPENWRT_PATH" "$GITHUB_WORKSPACE/openwrt"
+        OPHUB_LINK='/home/runner/work/_actions/ophub/amlogic-s9xxx-openwrt/main/openwrt'
+        if [[ -d "$(dirname "$OPHUB_LINK")" ]]; then
+          ln -sfn "$OPENWRT_PATH" "$OPHUB_LINK"
+        fi
+        gh release download "$OPENWRT_TARGET" \
+          --repo "$GITHUB_REPOSITORY" \
+          --pattern "$DOWNLOAD_PATTERN" \
+          --dir "$OUTPUT_PATH"
+        echo "OUTPUT_PATH=$OUTPUT_PATH" >>"$GITHUB_ENV"

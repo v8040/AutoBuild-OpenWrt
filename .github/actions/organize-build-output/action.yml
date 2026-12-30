@@ -1,0 +1,31 @@
+name: "Collect artifacts"
+description: "Collect built firmware and apply source branch names"
+
+inputs:
+  openwrt_path:
+    required: true
+  source_branch:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: "Collect and rename"
+      shell: bash
+      working-directory: ${{ inputs.openwrt_path }}
+      env:
+        SOURCE_BRANCH: ${{ inputs.source_branch }}
+      run: |
+        mkdir -p output
+        find bin/targets -type f -regextype posix-extended \
+          -regex '.*(rootfs\.tar\.gz|squashfs-sysupgrade\.(bin|img\.gz))' \
+          ! -name '*targz*' \
+          -exec cp -ft output -- {} +
+        cd output || exit 1
+        for FILE in *rootfs.tar.gz *squashfs-sysupgrade.{bin,img.gz}; do
+          [[ -e "$FILE" ]] || continue
+          # shellcheck disable=SC2001
+          NEW_NAME="$(echo "$FILE" | sed "s/\(immortalwrt\|openwrt\)/$SOURCE_BRANCH/g")"
+          [[ "$FILE" != "$NEW_NAME" ]] && mv -f -- "$FILE" "$NEW_NAME"
+        done
+        echo "OUTPUT_PATH=$PWD" >>"$GITHUB_ENV"
