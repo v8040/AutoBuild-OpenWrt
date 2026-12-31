@@ -1,5 +1,5 @@
-name: "Release Management"
-description: "Create or update GitHub releases with artifact upload and retry logic"
+name: "Publish release"
+description: "Create or update a release and upload assets with retry"
 
 inputs:
   name:
@@ -32,8 +32,7 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: "Release"
-      id: release
+    - name: "Update and upload"
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.token }}
@@ -68,7 +67,7 @@ runs:
           EXTRA_ARGS+=('--prerelease')
         fi
 
-        echo '::group::Create or Update Release'
+        echo '::group::Update release'
         if gh release view "$RELEASE_TAG" &>/dev/null; then
           if [[ "$ALLOW_UPDATES" != 'true' ]]; then
             echo "::error::Release '$RELEASE_TAG' already exists and allowUpdates is false"
@@ -99,8 +98,8 @@ runs:
           done < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' 2>/dev/null || printf '%s\n' '::warning::Asset listing failed' >&2)
 
           if [[ ${#ASSETS_TO_DELETE[@]} -gt 0 ]]; then
-            echo '::group::Remove Existing Artifacts'
-            echo "Found ${#ASSETS_TO_DELETE[@]} asset(s) to remove."
+            echo '::group::Remove existing assets'
+            echo "Found ${#ASSETS_TO_DELETE[@]} asset(s) to remove"
             for ASSET in "${ASSETS_TO_DELETE[@]}"; do
               echo "  - Deleting asset: $ASSET"
               gh release delete-asset "$RELEASE_TAG" "$ASSET" -y &>/dev/null || printf '%s\n' '::warning::Asset deletion failed' >&2
@@ -109,7 +108,7 @@ runs:
           fi
         fi
 
-        echo '::group::Upload Artifacts'
+        echo '::group::Upload assets'
 
         OLD_IFS="$IFS"
         IFS=$'\n'

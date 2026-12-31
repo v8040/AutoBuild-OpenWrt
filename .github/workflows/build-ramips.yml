@@ -26,14 +26,20 @@ on:
         required: false
         type: boolean
         default: true
+      cache_only:
+        description: "Use cached toolchain only"
+        required: false
+        type: boolean
+        default: true
 
 jobs:
-  Caller:
-    name: "[${{ inputs.source_branch }}] [${{ inputs.openwrt_board }}]"
+  Dispatch:
     if: github.event.repository.owner.id == github.event.sender.id
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/build-dispatch.yml
     with:
-      source_branch: ${{ inputs.source_branch }}
-      openwrt_target: ramips
-      openwrt_board: ${{ inputs.openwrt_board }}
+      branch_filter: ${{ inputs.source_branch }}
+      board_filter: ${{ inputs.openwrt_board }}
+      target_filter: ramips
       diy_config: ${{ inputs.diy_config }}
+      package_mode: false
+      cache_only: ${{ inputs.cache_only }}

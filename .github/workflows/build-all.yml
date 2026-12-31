@@ -1,4 +1,4 @@
-name: "Build OpenWrt"
+name: "Build all"
 
 on:
   workflow_dispatch:
@@ -41,44 +41,21 @@ on:
         required: false
         type: boolean
         default: true
+      cache_only:
+        description: "Use cached toolchain only"
+        required: false
+        type: boolean
+        default: true
 
 jobs:
-  Discover:
-    runs-on: ubuntu-24.04
+  Dispatch:
     if: github.event.repository.owner.id == github.event.sender.id
-    outputs:
-      matrix: ${{ steps.discover.outputs.matrix }}
-    steps:
-      - name: "Checkout"
-        uses: actions/checkout@main
-
-      - name: "Init"
-        id: init
-        run: |
-          sudo -E timedatectl set-timezone 'Asia/Shanghai'
-          sudo -E timedatectl set-ntp true
-          timedatectl status
-
-      - name: "Matrix"
-        id: discover
-        run: |
-          MATRIX=$(python3 scripts/discover-builds.py configs/manifest.yaml)
-          echo "matrix=$MATRIX" >>"$GITHUB_OUTPUT"
-
-  Caller:
-    needs: Discover
-    if: github.event.repository.owner.id == github.event.sender.id
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJson(needs.Discover.outputs.matrix) }}
-
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/build-dispatch.yml
     with:
-      source_branch: ${{ matrix.source_branch }}
-      openwrt_target: ${{ matrix.target }}
-      openwrt_board: ${{ matrix.board }}
       diy_config: ${{ inputs.diy_config }}
+      package_mode: false
       package_method: ${{ inputs.package_method }}
       package_board: ${{ inputs.package_board }}
       package_kernel: ${{ inputs.package_kernel }}
       package_auto_kernel: ${{ inputs.package_auto_kernel }}
+      cache_only: ${{ inputs.cache_only }}

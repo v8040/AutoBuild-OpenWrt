@@ -1,0 +1,98 @@
+name: "Prepare OpenWrt"
+description: "Clone, patch and configure OpenWrt from a build plan"
+
+inputs:
+  plan:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: "Clone source"
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ fromJson(inputs.plan).openwrt_path }}
+        REPO_URL: ${{ fromJson(inputs.plan).repo_url }}
+        REPO_BRANCH: ${{ fromJson(inputs.plan).repo_branch }}
+        SOURCE_COMMIT: ${{ fromJson(inputs.plan).source_commit }}
+      run: |
+        set -euo pipefail
+        OPENWRT_PARENT="$(dirname "$OPENWRT_PATH")"
+        OPENWRT_NAME="$(basename "$OPENWRT_PATH")"
+        mkdir -p "$OPENWRT_PARENT"
+        cd "$OPENWRT_PARENT"
+        rm -rf -- "$OPENWRT_NAME"
+        git clone -q --branch="$REPO_BRANCH" --single-branch --filter=blob:none "$REPO_URL" "$OPENWRT_NAME"
+        cd "$OPENWRT_PATH"
+        if ! git cat-file -e "$SOURCE_COMMIT^{commit}" 2>/dev/null; then
+          git fetch -q origin "$SOURCE_COMMIT"
+        fi
+        git checkout -q "$SOURCE_COMMIT"
+        ln -sfn "$OPENWRT_PATH" "$GITHUB_WORKSPACE/openwrt"
+        OPHUB_LINK='/home/runner/work/_actions/ophub/amlogic-s9xxx-openwrt/main/openwrt'
+        if [[ -d "$(dirname "$OPHUB_LINK")" ]]; then
+          ln -sfn "$OPENWRT_PATH" "$OPHUB_LINK"
+        fi
+
+    - name: "Configure feeds"
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ fromJson(inputs.plan).openwrt_path }}
+      run: |
+        set -euo pipefail
+        cd "$OPENWRT_PATH"
+        if [[ -f "$GITHUB_WORKSPACE/feeds.conf.default" ]]; then
+          cp -f "$GITHUB_WORKSPACE/feeds.conf.default" feeds.conf.default
+        fi
+        echo '::group::Update feeds'
+        ./scripts/feeds update -a
+        echo '::endgroup::'
+        echo '::group::Install feeds'
+        ./scripts/feeds install -a
+        echo '::endgroup::'
+
+    - name: "Apply custom config"
+      if: ${{ fromJson(inputs.plan).diy_config }}
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ fromJson(inputs.plan).openwrt_path }}
+        OPENWRT_IP: ${{ fromJson(inputs.plan).openwrt_ip }}
+        DIY_SCRIPT: ${{ fromJson(inputs.plan).diy_script }}
+      run: |
+        set -euo pipefail
+        cd "$OPENWRT_PATH"
+        if [[ -d "$GITHUB_WORKSPACE/files" ]]; then
+          cp -Rf "$GITHUB_WORKSPACE/files" files
+        fi
+        if [[ -d package/lean ]]; then
+          cp -f "$GITHUB_WORKSPACE/scripts/init-settings.sh" 'package/lean/default-settings/files/zzz-default-settings'
+        fi
+        if [[ -d package/emortal ]]; then
+          cp -f "$GITHUB_WORKSPACE/scripts/init-settings.sh" 'package/emortal/default-settings/files/99-default-settings-chinese'
+        fi
+        find "$GITHUB_WORKSPACE/scripts" -type f -name '*.sh' -exec chmod +x -- {} +
+        "$GITHUB_WORKSPACE/scripts/common.sh"
+        "$GITHUB_WORKSPACE/$DIY_SCRIPT"
+
+    - name: "Configure DNS presets"
+      if: ${{ fromJson(inputs.plan).run_dns_presets }}
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ fromJson(inputs.plan).openwrt_path }}
+        DNS_PRESET_ARCH: ${{ fromJson(inputs.plan).dns_preset_arch }}
+      run: |
+        set -euo pipefail
+        cd "$OPENWRT_PATH"
+        "$GITHUB_WORKSPACE/scripts/preset-smartdns.sh" "$DNS_PRESET_ARCH"
+        "$GITHUB_WORKSPACE/scripts/preset-oxidns.sh" "$DNS_PRESET_ARCH"
+
+    - name: "Apply build config"
+      shell: bash
+      env:
+        OPENWRT_PATH: ${{ fromJson(inputs.plan).openwrt_path }}
+        CONFIG_TEXT: ${{ fromJson(inputs.plan).config_text }}
+      run: |
+        set -euo pipefail
+        cd "$OPENWRT_PATH"
+        printf '%s' "$CONFIG_TEXT" >.config
+        make defconfig

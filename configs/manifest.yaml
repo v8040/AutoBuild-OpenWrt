@@ -34,6 +34,9 @@ branches:
       armsr: armv8
       ramips: ramips
       mediatek: mediatek
+    toolchain:
+      mode: external
+      base_url: https://downloads.immortalwrt.org/snapshots/targets
   lede:
     repo: coolsnowwolf/lede
     repo_branch: master
@@ -44,12 +47,16 @@ branches:
       armsr: armv8
       ramips: ramips
       mediatek: mediatek
+    toolchain:
+      mode: cache
   immortalwrt-mt798x:
     repo: hanwckf/immortalwrt-mt798x
     repo_branch: openwrt-21.02
     config: null
     target_map:
       mediatek: mediatek
+    toolchain:
+      mode: cache
 
 devices:
   rootfs:
@@ -91,6 +98,7 @@ devices:
     branch_overrides:
       immortalwrt-mt798x:
         - CONFIG_PACKAGE_autocore-arm=y
+        - CONFIG_PACKAGE_luci-app-argon-config=y
         - CONFIG_PACKAGE_luci-app-sqm=n
         - CONFIG_PACKAGE_luci-app-turboacc=n
 

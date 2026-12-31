@@ -1,0 +1,91 @@
+name: "Build plan"
+description: "Generate validated build matrix and summary"
+
+inputs:
+  mode:
+    required: false
+    default: build
+  manifest_path:
+    required: false
+    default: configs/manifest.yaml
+  branch_filter:
+    required: false
+    default: all
+  board_filter:
+    required: false
+    default: ""
+  target_filter:
+    required: false
+    default: ""
+  diy_config:
+    required: false
+    default: "true"
+  package_mode:
+    required: false
+    default: "false"
+  package_method:
+    required: false
+    default: ""
+  package_board:
+    required: false
+    default: ""
+  package_kernel:
+    required: false
+    default: ""
+  package_auto_kernel:
+    required: false
+    default: "false"
+  cache_only:
+    required: false
+    default: "true"
+
+outputs:
+  matrix:
+    value: ${{ steps.plan.outputs.matrix }}
+
+runs:
+  using: composite
+  steps:
+    - name: "Generate plan"
+      id: plan
+      shell: bash
+      env:
+        PLAN_MODE: ${{ inputs.mode }}
+        MANIFEST_PATH: ${{ inputs.manifest_path }}
+        BRANCH_FILTER: ${{ inputs.branch_filter }}
+        BOARD_FILTER: ${{ inputs.board_filter }}
+        TARGET_FILTER: ${{ inputs.target_filter }}
+        DIY_CONFIG: ${{ inputs.diy_config }}
+        PACKAGE_MODE: ${{ inputs.package_mode }}
+        PACKAGE_METHOD: ${{ inputs.package_method }}
+        PACKAGE_BOARD: ${{ inputs.package_board }}
+        PACKAGE_KERNEL: ${{ inputs.package_kernel }}
+        PACKAGE_AUTO_KERNEL: ${{ inputs.package_auto_kernel }}
+        CACHE_ONLY: ${{ inputs.cache_only }}
+      run: |
+        set -euo pipefail
+        MATRIX_FILE="$(mktemp)"
+        SUMMARY_FILE="$(mktemp)"
+        trap 'rm -f -- "${MATRIX_FILE}" "${SUMMARY_FILE}"' EXIT
+        python3 scripts/build_plan.py \
+          --manifest "$MANIFEST_PATH" \
+          --mode "$PLAN_MODE" \
+          --branch-filter "$BRANCH_FILTER" \
+          --board-filter "$BOARD_FILTER" \
+          --target-filter "$TARGET_FILTER" \
+          --diy-config "$DIY_CONFIG" \
+          --package-mode "$PACKAGE_MODE" \
+          --package-method "$PACKAGE_METHOD" \
+          --package-board "$PACKAGE_BOARD" \
+          --package-kernel "$PACKAGE_KERNEL" \
+          --package-auto-kernel "$PACKAGE_AUTO_KERNEL" \
+          --cache-only "$CACHE_ONLY" \
+          --matrix-out "$MATRIX_FILE" \
+          --summary-out "$SUMMARY_FILE"
+        {
+          echo 'matrix<<__PLAN_MATRIX__'
+          cat "$MATRIX_FILE"
+          echo
+          echo '__PLAN_MATRIX__'
+        } >>"$GITHUB_OUTPUT"
+        cat "$SUMMARY_FILE" >>"$GITHUB_STEP_SUMMARY"

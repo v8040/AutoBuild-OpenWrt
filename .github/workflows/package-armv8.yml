@@ -47,15 +47,16 @@ on:
         default: true
 
 jobs:
-  Caller:
-    name: "Package [${{ inputs.source_branch }}]"
+  Dispatch:
     if: github.event.repository.owner.id == github.event.sender.id
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/build-dispatch.yml
     with:
-      source_branch: ${{ inputs.source_branch }}
-      openwrt_target: armv8
+      branch_filter: ${{ inputs.source_branch }}
+      target_filter: armv8
+      diy_config: false
       package_mode: true
       package_method: ${{ inputs.package_method }}
       package_board: ${{ inputs.package_board }}
       package_kernel: ${{ inputs.package_kernel }}
       package_auto_kernel: ${{ inputs.package_auto_kernel }}
+      cache_only: true
